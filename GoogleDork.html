@@ -3,7 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>GitHubDork</title>
+<title>DorkHelper</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>%F0%9F%94%8E</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -64,21 +65,32 @@ button.ghost:hover{color:var(--text);border-color:var(--muted)}
 .empty{color:var(--muted);font-size:.9rem;padding:30px 0;text-align:center}
 footer{color:var(--muted);font-size:.78rem;margin-top:30px;border-top:1px solid var(--line);padding-top:16px}
 footer a{color:var(--amber)}
+.tabs{display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap}
+.tabs button.active{background:var(--amber);border-color:var(--amber);color:#141414;font-weight:600}
+[hidden]{display:none!important}
+.note{color:var(--muted);font-size:.8rem;margin:0 0 14px}
+button:focus-visible,a:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <h1>DorkHelper</h1>
-    <p>Generate ready-to-run dorks for a target domain/org. Every row links straight to <b>GitHub Code Search</b> and <b>Sourcegraph</b> — click to run it.</p>
-    <p>Sourcegraph search reference: <a href="https://sourcegraph.com/search" target="_blank" rel="noopener">sourcegraph.com/search</a></p>
+    <p>Generate ready-to-run dorks for a target domain/org and open them in <b>GitHub Code Search</b>, <b>Sourcegraph</b>, <b>Google</b> or <b>Bing</b>.</p>
+    <p>References: <a href="https://sourcegraph.com/search" target="_blank" rel="noopener">Sourcegraph search</a>, <a href="https://taksec.github.io/google-dorks-bug-bounty/" target="_blank" rel="noopener">taksec Google dorks</a></p>
   </header>
+
+  <div class="tabs">
+    <button class="ghost" data-mode="code">GitHub &amp; Sourcegraph</button>
+    <button class="ghost" data-mode="google">Google</button>
+    <button class="ghost" data-mode="bing">Bing</button>
+  </div>
 
   <div class="field">
     <label>Target domain (e.g. example.com)</label>
     <input id="domain" placeholder="example.com" autocomplete="off">
   </div>
-  <div class="field">
+  <div class="field" id="orgField">
     <label>GitHub org / company name (optional, e.g. example-corp)</label>
     <input id="org" placeholder="example-corp" autocomplete="off">
   </div>
@@ -86,10 +98,10 @@ footer a{color:var(--amber)}
   <div class="cats" id="cats"></div>
 
   <div class="actions">
-    <button class="primary" onclick="render()">Generate dorks</button>
-    <button class="ghost" onclick="copyAll()">Copy all queries</button>
+    <button class="primary" onclick="copyAll()">Copy all queries</button>
   </div>
 
+  <p class="note" id="note"></p>
   <div id="output"></div>
 
   <footer>This only builds and links out to public search engines — it doesn't run scans, bypass rate limits, or send requests on your behalf. Make sure the target is in scope before you dig further.</footer>
@@ -179,6 +191,43 @@ function buildDorks(domain, org){
   return g;
 }
 
+  function buildWebDorks(domain){
+    return [
+      'site:' + domain + ' inurl:&',
+      'site:' + domain + ' ext:aspx | ext:asp | ext:jsp | ext:html | ext:htm',
+      'site:' + domain + ' ext:log | ext:txt | ext:conf | ext:cnf | ext:ini | ext:env | ext:sh | ext:bak | ext:backup | ext:swp | ext:old | ext:git | ext:svn | ext:htpasswd | ext:htaccess | ext:xml',
+      'site:' + domain + ' inurl:url= | inurl:return= | inurl:next= | inurl:redir= inurl:http=http | inurl:%3Dhttp | inurl:%3D%2F',
+      'site:' + domain + ' inurl:http | inurl:url= | inurl:path= | inurl:dest= | inurl:html= | inurl:data= | inurl:domain= | inurl:page= inurl:&',
+      'site:' + domain + ' inurl:config | inurl:env | inurl:setting | inurl:backup | inurl:admin | inurl:php',
+      'site:' + domain + ' inurl:email= | inurl:phone= | inurl:password= | inurl:secret= inurl:&',
+      'site:' + domain + ' inurl:apidocs | inurl:api-docs | inurl:swagger | inurl:api-explorer',
+      'site:' + domain + ' inurl:cmd | inurl:exec= | inurl:query= | inurl:code= | inurl:do= | inurl:run= | inurl:read= | inurl:ping= inurl:&',
+      'site:' + domain + ' inurl:(unsubscribe|register|feedback|signup|join|contact|profile|user|comment|api|developer|affiliate|upload|mobile|upgrade|password)',
+      'site:' + domain + ' intitle:"Welcome to Nginx"',
+      'site:' + domain + ' intitle:"index of"'
+    ];
+  }
+
+  function toBingSyntax(dork){
+    // Bing has no ext: operator — it uses filetype: instead.
+    var converted = dork.replace(/\bext:/g, 'filetype:');
+
+    // Bing does NOT scope site: across an un-parenthesized "|" chain the way
+    // Google does — everything after the first "|" is treated as a separate,
+    // unscoped query, which leaks results from totally unrelated domains.
+    // Fix: pull site: out, wrap the rest in parentheses, and use OR instead of "|".
+    var siteMatch = converted.match(/^site:(\S+)\s+(.*)$/);
+    if (siteMatch && converted.indexOf('|') !== -1) {
+      var site = siteMatch[1];
+      var rest = siteMatch[2];
+      var orJoined = rest.split('|').map(function(s){ return s.trim(); }).join(' OR ');
+      converted = 'site:' + site + ' (' + orJoined + ')';
+    } else {
+      converted = converted.replace(/\|/g, ' OR ');
+    }
+    return converted;
+  }
+
 const LABELS = {
   files:'Sensitive files', keys:'Keys & credentials', gitexp:'Leaked git credentials',
   panels:'Admin/login panels', errors:'Debug/error configs', dash:'CI & dashboard configs',
@@ -189,8 +238,8 @@ function githubUrl(q){ return 'https://github.com/search?type=code&q=' + encodeU
 // best-effort translation of GitHub-style query into Sourcegraph syntax
 function toSourcegraph(q, org){
   let sq = q;
-  sq = sq.replace(new RegExp('-org:'+org, 'g'), `-repo:^github\\.com/${org}/`);
-  sq = sq.replace(new RegExp('org:'+org, 'g'), `repo:^github\\.com/${org}/`);
+  sq = sq.split('-org:'+org).join(`-repo:^github\\.com/${org}/`);
+  sq = sq.split('org:'+org).join(`repo:^github\\.com/${org}/`);
   sq = sq.replace(/-filename:/g, '-file:');
   sq = sq.replace(/filename:/g, 'file:');
   return sq;
@@ -200,39 +249,58 @@ function sourcegraphUrl(q, org){
 }
 
 let lastFlat = [];
+let mode = 'code';
+const NOTES = {
+  code:'',
+  google:'site: needs a bare domain (e.g. example.com), not a URL with https://.',
+  bing:'Queries are translated for Bing: ext: becomes filetype:, and alternatives are grouped as site:domain (a OR b).'
+};
+const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+const link = (cls, url, label) => `<a class="linkbtn ${cls}" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>`;
+function row(q, links){
+  const i = lastFlat.push(q) - 1;
+  return `<div class="dork-row"><code>${esc(q)}</code><div class="row-btns">${links}<button class="copybtn" data-i="${i}">Copy</button></div></div>`;
+}
 
 function render(){
   const domain = document.getElementById('domain').value.trim();
   const org = document.getElementById('org').value.trim() || 'target-org';
-  const dorks = buildDorks(domain, org);
-  const out = document.getElementById('output');
-  const active = CATS.filter(c=>c.on).map(c=>c.id);
-
-  if(!active.length){
-    out.innerHTML = '<div class="empty">Select at least one category</div>';
-    return;
-  }
-
+  const code = mode === 'code';
+  document.querySelectorAll('.tabs button').forEach(b=>{
+    b.classList.toggle('active', b.dataset.mode === mode);
+    b.setAttribute('aria-pressed', b.dataset.mode === mode);
+  });
+  document.getElementById('orgField').hidden = !code;
+  document.getElementById('cats').hidden = !code;
+  document.getElementById('note').textContent = NOTES[mode];
   lastFlat = [];
   let html = '';
-  active.forEach(id=>{
-    const list = dorks[id] || [];
-    html += `<div class="group"><h2>${LABELS[id]}</h2>` + list.map(q=>{
-      lastFlat.push(q);
-      const esc = q.replace(/</g,'&lt;');
-      const links = `<a class="linkbtn github" href="${githubUrl(q)}" target="_blank" rel="noopener">Run on GitHub</a>
-           <a class="linkbtn sg" href="${sourcegraphUrl(q, org)}" target="_blank" rel="noopener">Run on Sourcegraph</a>`;
-      return `<div class="dork-row">
-        <code>${esc}</code>
-        <div class="row-btns">
-          ${links}
-          <button class="copybtn" onclick="copyOne(this,'${q.replace(/'/g,"\\'")}')">Copy</button>
-        </div>
-      </div>`;
-    }).join('') + `</div>`;
-  });
-  out.innerHTML = html;
+  if(code){
+    const dorks = buildDorks(domain, org);
+    CATS.filter(c=>c.on).forEach(({id})=>{
+      html += `<div class="group"><h2>${LABELS[id]}</h2>` + dorks[id].map(q=>
+        row(q, link('github', githubUrl(q), 'Run on GitHub') + link('sg', sourcegraphUrl(q, org), 'Run on Sourcegraph'))
+      ).join('') + '</div>';
+    });
+    if(!html) html = '<div class="empty">Select at least one category</div>';
+  } else {
+    let list = buildWebDorks(domain || 'example.com');
+    if(mode === 'bing') list = list.map(toBingSyntax);
+    const name = mode === 'bing' ? 'Bing' : 'Google';
+    const base = `https://www.${mode}.com/search?q=`;
+    html = `<div class="group"><h2>${name} dorks</h2>` + list.map(q=>
+      row(q, link('google', base + encodeURIComponent(q), 'Run on ' + name))
+    ).join('') + '</div>';
+  }
+  document.getElementById('output').innerHTML = html;
 }
+
+document.querySelector('.tabs').addEventListener('click', e=>{
+  if(e.target.dataset.mode){ mode = e.target.dataset.mode; render(); }
+});
+document.getElementById('output').addEventListener('click', e=>{
+  if(e.target.classList.contains('copybtn')) copyOne(e.target, lastFlat[e.target.dataset.i]);
+});
 
 // live updates: re-render as soon as inputs or category toggles change
 document.getElementById('domain').addEventListener('input', render);
@@ -246,7 +314,7 @@ async function copyOne(btn, text){
   }catch(e){ btn.textContent = 'Error'; }
 }
 async function copyAll(){
-  if(!lastFlat.length){ render(); }
+  if(!lastFlat.length){ alert('Nothing to copy'); return; }
   try{
     await navigator.clipboard.writeText(lastFlat.join('\n'));
     alert('Copied ' + lastFlat.length + ' queries to clipboard');
